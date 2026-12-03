@@ -1155,6 +1155,7 @@ export function PilotsScreen({
       <div hidden={activeScreen !== "enderecos"}>
         <AddressExportScreen
           pilots={pilotos}
+          queue={fila}
           canExport={access.papel === "administrador"}
         />
       </div>
@@ -3225,15 +3226,19 @@ function makeWhatsappUrl(phone: string | null, message?: string): string | null 
 
 function AddressExportScreen({
   pilots,
+  queue,
   canExport,
 }: {
   pilots: PilotListItem[];
+  queue: QueueListItem[];
   canExport: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const normalizedQuery = normalize(query.trim());
-  const listedPilots = pilots
+  const people = [...pilots, ...queue];
+  const keyFor = (person: PilotListItem | QueueListItem) => `${person.kind}:${person.id}`;
+  const listedPilots = people
     .filter((pilot) =>
       !normalizedQuery ||
       normalize([
@@ -3248,14 +3253,15 @@ function AddressExportScreen({
       ].filter(Boolean).join(" ")).includes(normalizedQuery),
     )
     .sort((a, b) => (a.nomeCompleto ?? a.apelido).localeCompare(b.nomeCompleto ?? b.apelido, "pt-BR"));
-  const allListedSelected = listedPilots.length > 0 && listedPilots.every((pilot) => selectedIds.includes(pilot.id));
+  const allListedSelected = listedPilots.length > 0 && listedPilots.every((pilot) => selectedIds.includes(keyFor(pilot)));
 
-  function togglePilot(id: string) {
-    setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  function togglePilot(pilot: PilotListItem | QueueListItem) {
+    const key = keyFor(pilot);
+    setSelectedIds((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key]);
   }
 
   function toggleListedPilots() {
-    const listedIds = new Set(listedPilots.map((pilot) => pilot.id));
+    const listedIds = new Set(listedPilots.map(keyFor));
     setSelectedIds((current) =>
       allListedSelected
         ? current.filter((id) => !listedIds.has(id))
@@ -3265,7 +3271,8 @@ function AddressExportScreen({
 
   function exportCsv() {
     const selectedPilots = pilots
-      .filter((pilot) => selectedIds.includes(pilot.id))
+      .concat(queue)
+      .filter((pilot) => selectedIds.includes(keyFor(pilot)))
       .sort((a, b) => (a.nomeCompleto ?? a.apelido).localeCompare(b.nomeCompleto ?? b.apelido, "pt-BR"));
     const escapeCsv = (value: string | null | undefined) => `"${(value ?? "").replaceAll('"', '""')}"`;
     const rows = [
@@ -3296,7 +3303,7 @@ function AddressExportScreen({
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#60A5FA]">Exportação</p>
         <h1 className="mt-1 font-display text-4xl font-bold uppercase leading-none md:text-5xl">Endereços dos pilotos</h1>
         <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
-          Marque os pilotos que devem entrar na planilha. O arquivo CSV abre diretamente no Google Sheets e inclui o link para conversar no WhatsApp.
+          Marque as pessoas que devem entrar na planilha. A lista reúne pilotos e fila, e o CSV abre diretamente no Google Sheets com o link para conversar no WhatsApp.
         </p>
         {!canExport ? (
           <p className="mt-5 border-l-4 border-[#E8A24C] bg-[#0D1016] p-4 text-sm">A exportação de dados pessoais está disponível somente para administradores.</p>
@@ -3318,12 +3325,13 @@ function AddressExportScreen({
         )}
       </section>
       {canExport && <section className="mt-4 border-y border-border" aria-label="Pilotos para exportação">
+        <p className="bg-[#0D1016] px-4 py-3 text-sm text-muted-foreground">{listedPilots.length} {listedPilots.length === 1 ? "pessoa disponível" : "pessoas disponíveis"} para marcar</p>
         {listedPilots.map((pilot) => {
-          const checked = selectedIds.includes(pilot.id);
+          const checked = selectedIds.includes(keyFor(pilot));
           const address = [pilot.rua, pilot.numero, pilot.bairro, pilot.cidade, pilot.uf].filter(Boolean).join(" · ");
-          return <label key={pilot.id} className="flex min-h-16 cursor-pointer items-center gap-4 border-b border-border bg-[#131722] px-4 py-3 last:border-b-0 hover:bg-[#171C28]">
-            <input type="checkbox" checked={checked} onChange={() => togglePilot(pilot.id)} className="size-5 shrink-0 accent-[#60A5FA]" />
-            <span className="min-w-0"><strong className="block truncate text-sm">{pilot.nomeCompleto || pilot.apelido}</strong><span className="block truncate text-xs text-muted-foreground">{pilot.apelido}{address ? ` · ${address}` : " · Endereço não preenchido"}</span></span>
+          return <label key={keyFor(pilot)} className="flex min-h-16 cursor-pointer items-center gap-4 border-b border-border bg-[#131722] px-4 py-3 last:border-b-0 hover:bg-[#171C28]">
+            <input type="checkbox" checked={checked} onChange={() => togglePilot(pilot)} className="size-5 shrink-0 accent-[#60A5FA]" />
+            <span className="min-w-0"><strong className="block truncate text-sm">{pilot.nomeCompleto || pilot.apelido}</strong><span className="block truncate text-xs text-muted-foreground">{pilot.apelido} · {pilot.kind === "fila" ? "Fila" : "Piloto"}{address ? ` · ${address}` : " · Endereço não preenchido"}</span></span>
           </label>;
         })}
         {listedPilots.length === 0 && <p className="bg-[#131722] p-5 text-sm text-muted-foreground">Nenhum piloto encontrado.</p>}
