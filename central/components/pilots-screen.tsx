@@ -67,7 +67,7 @@ import { GENERAL_WHATSAPP_GROUP_URL } from "@/lib/whatsapp-groups";
 import { downloadXlsx } from "@/lib/xlsx-client";
 
 type Filter = string;
-type Screen = "inicio" | "pilotos" | "classificacao" | "boletim" | "caixa" | "fila" | "administracao";
+type Screen = "inicio" | "pilotos" | "enderecos" | "classificacao" | "boletim" | "caixa" | "fila" | "administracao";
 type ListRecord = PilotListItem | QueueListItem | PendingFormListItem;
 
 const GENERAL_COMPETITION = "__cadastro_geral__";
@@ -112,6 +112,7 @@ const statusFilters: Array<{ value: Filter; label: string }> = [
 const navItems = [
   { value: "inicio", label: "Início", icon: House, enabled: true },
   { value: "pilotos", label: "Pilotos", icon: Users, enabled: true },
+  { value: "enderecos", label: "Endereços", icon: FileSpreadsheet, enabled: true },
   { value: "classificacao", label: "Classificação", icon: Trophy, enabled: true },
   { value: "caixa", label: "Caixa", icon: CircleDollarSign, enabled: true },
   { value: "administracao", label: "Administração", icon: Settings2, enabled: true },
@@ -1150,6 +1151,12 @@ export function PilotsScreen({
         </section>
 
       </main>
+      </div>
+      <div hidden={activeScreen !== "enderecos"}>
+        <AddressExportScreen
+          pilots={pilotos}
+          canExport={access.papel === "administrador"}
+        />
       </div>
       <div hidden={activeScreen !== "classificacao" && activeScreen !== "boletim"}>
         <div className="mx-auto max-w-6xl px-3 pt-4 md:px-6"><FilterChips label="Classificação" value={activeScreen==="boletim"?"boletim":classificationView} onChange={v=>{setClassificationView(v);setActiveScreen("classificacao")}} options={[{value:"tabela",label:"Classificação"},{value:"boletim",label:"Boletim e exportação"}]}/></div>
@@ -3214,6 +3221,115 @@ function makeWhatsappUrl(phone: string | null, message?: string): string | null 
     (digits.startsWith("55") && digits.length >= 12);
   const base = `https://wa.me/${international ? digits : `55${digits}`}`;
   return message ? `${base}?text=${encodeURIComponent(message)}` : base;
+}
+
+function AddressExportScreen({
+  pilots,
+  canExport,
+}: {
+  pilots: PilotListItem[];
+  canExport: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const normalizedQuery = normalize(query.trim());
+  const listedPilots = pilots
+    .filter((pilot) =>
+      !normalizedQuery ||
+      normalize([
+        pilot.apelido,
+        pilot.nomeCompleto,
+        pilot.whatsapp,
+        pilot.cidade,
+        pilot.uf,
+        pilot.rua,
+        pilot.bairro,
+        pilot.cep,
+      ].filter(Boolean).join(" ")).includes(normalizedQuery),
+    )
+    .sort((a, b) => (a.nomeCompleto ?? a.apelido).localeCompare(b.nomeCompleto ?? b.apelido, "pt-BR"));
+  const allListedSelected = listedPilots.length > 0 && listedPilots.every((pilot) => selectedIds.includes(pilot.id));
+
+  function togglePilot(id: string) {
+    setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
+
+  function toggleListedPilots() {
+    const listedIds = new Set(listedPilots.map((pilot) => pilot.id));
+    setSelectedIds((current) =>
+      allListedSelected
+        ? current.filter((id) => !listedIds.has(id))
+        : [...new Set([...current, ...listedIds])],
+    );
+  }
+
+  function exportCsv() {
+    const selectedPilots = pilots
+      .filter((pilot) => selectedIds.includes(pilot.id))
+      .sort((a, b) => (a.nomeCompleto ?? a.apelido).localeCompare(b.nomeCompleto ?? b.apelido, "pt-BR"));
+    const escapeCsv = (value: string | null | undefined) => `"${(value ?? "").replaceAll('"', '""')}"`;
+    const rows = [
+      ["Nome do Piloto", "Endereço", "Número da casa", "Bairro", "CEP", "Cidade", "Estado", "WhatsApp"],
+      ...selectedPilots.map((pilot) => [
+        pilot.nomeCompleto || pilot.apelido,
+        pilot.rua,
+        pilot.numero,
+        pilot.bairro,
+        pilot.cep,
+        pilot.cidade,
+        pilot.uf,
+        makeWhatsappUrl(pilot.whatsapp),
+      ]),
+    ];
+    const content = `\uFEFF${rows.map((row) => row.map(escapeCsv).join(";")).join("\r\n")}`;
+    const href = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = "enderecos-pilotos-speed-gt-brasil.csv";
+    link.click();
+    URL.revokeObjectURL(href);
+  }
+
+  return (
+    <main className="mx-auto max-w-6xl px-3 pb-28 pt-5 md:px-6 md:pb-10">
+      <section className="border border-border bg-[#131722] p-4 md:p-6">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#60A5FA]">Exportação</p>
+        <h1 className="mt-1 font-display text-4xl font-bold uppercase leading-none md:text-5xl">Endereços dos pilotos</h1>
+        <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
+          Marque os pilotos que devem entrar na planilha. O arquivo CSV abre diretamente no Google Sheets e inclui o link para conversar no WhatsApp.
+        </p>
+        {!canExport ? (
+          <p className="mt-5 border-l-4 border-[#E8A24C] bg-[#0D1016] p-4 text-sm">A exportação de dados pessoais está disponível somente para administradores.</p>
+        ) : (
+          <>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button type="button" onClick={toggleListedPilots} className="min-h-11 border border-[#60A5FA] px-4 text-sm font-bold text-[#60A5FA]">
+                {allListedSelected ? "Desmarcar resultados" : "Marcar resultados"}
+              </button>
+              <button type="button" onClick={() => setSelectedIds([])} disabled={selectedIds.length === 0} className="min-h-11 border border-border px-4 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50">Limpar seleção</button>
+              <button type="button" onClick={exportCsv} disabled={selectedIds.length === 0} className="flex min-h-11 items-center gap-2 bg-[#60A5FA] px-4 text-sm font-bold text-[#0A0C10] disabled:cursor-not-allowed disabled:opacity-50"><FileSpreadsheet className="size-4" aria-hidden="true"/>Baixar CSV ({selectedIds.length})</button>
+            </div>
+            <label className="relative mt-5 block">
+              <span className="sr-only">Buscar piloto para exportar</span>
+              <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nome, apelido, cidade ou endereço" className="h-12 rounded-none border-border bg-[#0D1016] pl-12 text-base shadow-none" />
+            </label>
+          </>
+        )}
+      </section>
+      {canExport && <section className="mt-4 border-y border-border" aria-label="Pilotos para exportação">
+        {listedPilots.map((pilot) => {
+          const checked = selectedIds.includes(pilot.id);
+          const address = [pilot.rua, pilot.numero, pilot.bairro, pilot.cidade, pilot.uf].filter(Boolean).join(" · ");
+          return <label key={pilot.id} className="flex min-h-16 cursor-pointer items-center gap-4 border-b border-border bg-[#131722] px-4 py-3 last:border-b-0 hover:bg-[#171C28]">
+            <input type="checkbox" checked={checked} onChange={() => togglePilot(pilot.id)} className="size-5 shrink-0 accent-[#60A5FA]" />
+            <span className="min-w-0"><strong className="block truncate text-sm">{pilot.nomeCompleto || pilot.apelido}</strong><span className="block truncate text-xs text-muted-foreground">{pilot.apelido}{address ? ` · ${address}` : " · Endereço não preenchido"}</span></span>
+          </label>;
+        })}
+        {listedPilots.length === 0 && <p className="bg-[#131722] p-5 text-sm text-muted-foreground">Nenhum piloto encontrado.</p>}
+      </section>}
+    </main>
+  );
 }
 
 function localIsoDate(): string {
